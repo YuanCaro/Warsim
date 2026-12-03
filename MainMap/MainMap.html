@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>War Sim</title>
+
+  <style>
+    /* ===== PAGE: full-screen canvas, no scrollbars, no margins ===== */
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #1c2420;
+    }
+    canvas {
+      display: block;         /* removes the tiny gap canvases get under them by default */
+      cursor: crosshair;      /* crosshair = click to place */
+    }
+    canvas.dragging { cursor: grabbing; }
+
+        /* ===== MENU: floats over the canvas at the bottom of the screen ===== */
+    #menu {
+      --menu-width: 1200px;           /* change this number to make the menu wider or narrower */
+
+      position: fixed;                /* stays in place, on top of the canvas */
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);    /* centers it horizontally */
+      width: min(var(--menu-width), 95vw);  /* wide, but never wider than the screen */
+      box-sizing: border-box;         /* makes padding count inside the width */
+      padding: 10px;
+      background: rgba(28, 36, 32, 0.92);
+      color: #e8ecd9;
+      font-family: Consolas, "Courier New", monospace;
+      user-select: none;              /* stops text from getting highlighted when you click fast */
+    }
+
+       /* Row of tab buttons (wraps to a second row if you add a ton of tabs) */
+    #menu .tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+
+    /* Items inside the current tab. Wraps onto new rows, and once it gets taller
+       than 30% of the screen it gets its own scrollbar so the menu can't eat the map. */
+    #menu .items {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-height: 36px;
+      max-height: 30vh;
+      overflow-y: auto;
+    }
+
+    /* Shared button look (tabs and items) */
+    #menu button {
+      padding: 8px 14px;
+      background: #2f3a34;
+      color: #e8ecd9;
+      border: 2px solid transparent;
+      font-family: inherit;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    #menu button:hover { background: #3d4a43; }
+
+    /* Highlight for the active tab and the selected item */
+    #menu button.active { border-color: #e8ecd9; }
+
+    /* Small colored square on team buttons */
+    #menu .swatch {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      margin-right: 6px;
+    }
+
+    /* Text lines: "Selected: ..." and "Nothing here yet" */
+    #menu .info { margin-top: 8px; font-size: 13px; color: #8a9a8c; }
+    #menu .empty { color: #8a9a8c; padding: 8px 0; }
+
+        /* ===== TOP BAR: pause button + clock, floats over the canvas ===== */
+    #topBar {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 10px;
+      background: rgba(28, 36, 32, 0.92);
+      color: #e8ecd9;
+      font-family: Consolas, "Courier New", monospace;
+      user-select: none;
+    }
+    #topBar button {
+      padding: 6px 14px;
+      background: #2f3a34;
+      color: #e8ecd9;
+      border: 2px solid transparent;
+      font-family: inherit;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    #topBar button:hover { background: #3d4a43; }
+
+        /* Spawn amount row + number box */
+    #menu .countRow { margin-bottom: 8px; font-size: 14px; }
+    #menu input {
+      width: 70px;
+      padding: 6px;
+      background: #2f3a34;
+      color: #e8ecd9;
+      border: 2px solid transparent;
+      font-family: inherit;
+      font-size: 14px;
+    }
+    #menu input:focus { border-color: #e8ecd9; outline: none; }
+
+        /* ===== MENU LAYOUT: team picker on the left, everything else on the right ===== */
+    #menu {
+      display: flex;
+      gap: 12px;
+    }
+
+        /* Left side: team buttons in a 2-column grid, with a divider line */
+    #menu .teamPanel {
+      display: grid;
+      grid-template-columns: repeat(2, auto);   /* 2 columns, rows are added as you add teams */
+      gap: 4px;
+      align-content: start;
+      padding-right: 12px;
+      border-right: 2px solid #3d4a43;
+      max-height: 30vh;       /* if you add lots of teams, this scrolls instead of eating the map */
+      overflow-y: auto;
+    }
+    #menu .teamPanel button {
+      text-align: left;
+      padding: 6px 10px;      /* smaller than the normal menu buttons */
+    }
+    #menu .teamTitle {
+      grid-column: 1 / -1;    /* the "Team" label spans both columns */
+      font-size: 13px;
+      color: #8a9a8c;
+    }
+
+    /* Right side: takes the remaining width */
+    #menu .mainPanel {
+      flex: 1;
+      min-width: 0;           /* needed so the item list can scroll instead of stretching the menu */
+    }
+
+    #menu .tabs .countRow { margin: 0 0 0 auto; display: flex; align-items: center; gap: 6px; }
+  </style>
+</head>
+
+<body>
+  <!-- The map gets drawn here -->
+  <canvas id="mainMap"></canvas>
+
+    <!-- Pause button + game clock -->
+  <div id="topBar">
+    <button id="pauseButton">Pause</button>
+    <span id="clock">0:00</span>
+  </div>
+
+  <!-- The menu, Menu.js fills this in -->
+  <div id="menu"></div>
+
+  <!-- type="module" lets us use import/export between files later -->
+  <script type="module" src="MainMap.js"></script>
+  <script type="module" src="Menu.js"></script>
+</body>
+</html>

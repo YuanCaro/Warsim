@@ -2,12 +2,13 @@
 // UnitBehavior.js
 // What every unit does each frame: pick a target, walk to its own spot
 // around that target, hit it, push away from other units, and die at 0 HP.
-// Works for ALL unit types. The differences come from the stats in Units.js.
+// Buildings (static units) don't walk: they spawn units and/or shoot.
 // =====================================================
 
-import { units } from "./Units.js";
+import { units, UNIT_TYPES, spawnUnit } from "./Units.js";
 import { areEnemies } from "./Teams.js";
 import { playSound } from "../MainMap/Sound.js";
+import { speedMultiplierAt, moveUnitBy } from "../MainMap/Terrain.js";
 
 
 // ===== SETTINGS: tweak these =====
@@ -17,7 +18,7 @@ const BEHAVIOR = {
   ATTACK_TOLERANCE: 3,   // extra pixels of forgiveness on attack reach (fixes rounding stalls)
   FLASH_TIME: 0.1,       // seconds a unit flashes after getting hit
 
-  COLLISION_CELL: 40,    // grid cell size for collision. Keep it >= your biggest unit's size.
+  COLLISION_CELL: 48,    // grid cell size for collision. Keep it >= your biggest unit or building size.
   SEPARATION: 0.5,       // how much of an overlap gets fixed each frame (1 = instant, jittery)
 
   // --- Surround settings ---
@@ -36,6 +37,8 @@ const BEHAVIOR = {
   PROGRESS_TIME: 1,      // seconds between "am I actually catching my target?" checks
   PROGRESS_MIN: 0.25,    // must close at least this fraction of the distance its speed allows,
                          // or it gives up on this target and picks another one
+
+  SHOT_TIME: 0.12,       // seconds a tower's arrow lines stay visible after a volley
 };
 
 
@@ -52,13 +55,97 @@ export function updateUnits(dt) {
 
   for (const unit of units) {
     if (unit.hp <= 0) continue;   // already killed earlier this frame
-    updateOneUnit(unit, dt);
+
+    if (unit.type.static) updateBuilding(unit, dt);   // buildings spawn and shoot
+    else                  updateOneUnit(unit, dt);    // units walk and fight
   }
 
   separateUnits();      // push overlapping units apart
   removeDeadUnits();
 }
 
+
+// =====================================================
+// BUILDINGS
+// =====================================================
+
+function updateBuilding(building, dt) {
+  building.attackTimer = Math.max(0, building.attackTimer - dt);
+  building.flashTimer = Math.max(0, building.flashTimer - dt);
+  building.shotTimer = Math.max(0, building.shotTimer - dt);
+  building.retargetTimer -= dt;
+
+  if (building.type.spawns) updateSpawner(building, dt);
+  if (building.type.damage > 0) updateShooter(building);
+}
+
+// Spawns one unit every "spawnTime" seconds, as long as fewer than "cap" of its units are alive.
+// The timer only counts down while below the cap, so a death starts a fresh countdown.
+function updateSpawner(building, dt) {
+  if (building.spawnedAlive >= building.cap) return;   // full, wait
+
+  building.spawnTimer -= dt;
+  if (building.spawnTimer > 0) return;
+
+  // Pick a random spot just outside the building's edge
+  const unitType = UNIT_TYPES[building.type.spawns];
+  const angle = Math.random() * Math.PI * 2;
+  const distance = (building.type.size + unitType.size) / 2 + 2;
+
+  const unit = spawnUnit(
+    building.type.spawns,
+    building.team,
+    building.x + Math.cos(angle) * distance,
+    building.y + Math.sin(angle) * distance
+  );
+
+  unit.owner = building;     // so the building gets a free slot back when this unit dies
+  building.spawnedAlive++;
+  building.spawnTimer = building.type.spawnTime;
+}
+
+// Fires a volley when ready: hits up to "weapons" different enemies, closest first.
+// Only looks for enemies every so often, not every frame.
+function updateShooter(building) {
+  if (building.attackTimer > 0) return;      // still on cooldown
+  if (building.retargetTimer > 0) return;    // not time to look yet
+  building.retargetTimer = BEHAVIOR.RETARGET_TIME;
+
+  const reach = building.type.range * BEHAVIOR.RANGE_PIXELS;
+  const enemies = findEnemiesInReach(building, reach);
+  if (enemies.length === 0) return;          // nothing in range, stay ready
+
+  const shots = Math.min(building.type.weapons, enemies.length);
+  building.shotTargets = [];
+  for (let i = 0; i < shots; i++) {
+    dealDamage(enemies[i], building.type.damage);
+    building.shotTargets.push(enemies[i]);
+  }
+
+  building.shotTimer = BEHAVIOR.SHOT_TIME;
+  building.attackTimer = building.type.attackTime;
+  playSound("attack");
+}
+
+// All enemies whose edge is within "reach" pixels of this unit, closest first
+function findEnemiesInReach(unit, reach) {
+  const found = [];
+  for (const other of units) {
+    if (other.hp <= 0) continue;
+    if (!areEnemies(unit.team, other.team)) continue;
+
+    const gap = gapBetween(unit, other);
+    if (gap <= reach) found.push({ unit: other, gap: gap });
+  }
+
+  found.sort((a, b) => a.gap - b.gap);
+  return found.map((entry) => entry.unit);
+}
+
+
+// =====================================================
+// UNITS
+// =====================================================
 
 // ===== ONE UNIT'S TURN =====
 function updateOneUnit(unit, dt) {
@@ -115,7 +202,7 @@ function updateOneUnit(unit, dt) {
       const moved = Math.hypot(unit.x - unit.progressX, unit.y - unit.progressY);   // how far we actually moved
       const closed = unit.progressGap - gapNow;                                     // how much closer we got
 
-      const wasWalking = moved >= possible * BEHAVIOR.PROGRESS_MIN;   // a unit waiting in a queue is not "chasing"
+      const wasWalking = unit.blocked || moved >= possible * BEHAVIOR.PROGRESS_MIN;   // blocked by a mountain still counts as trying to walk
       const gotCloser = closed >= possible * BEHAVIOR.PROGRESS_MIN;
 
       if (wasWalking && !gotCloser) {
@@ -173,6 +260,7 @@ function startProgressCheck(unit) {
   unit.progressX = unit.x;
   unit.progressY = unit.y;
   unit.progressGap = unit.target ? gapBetween(unit, unit.target) : 0;
+  unit.blocked = false;
 }
 
 
@@ -185,9 +273,10 @@ function walkToward(unit, x, y, dt) {
   const distance = Math.hypot(dx, dy);
   if (distance < 0.0001) return;
 
-  const step = Math.min(unit.type.speed * dt, distance);
-  unit.x += (dx / distance) * step;
-  unit.y += (dy / distance) * step;
+  // Terrain under our feet slows us down (water, sand...). Mountains block us.
+  const speed = unit.type.speed * speedMultiplierAt(unit.x, unit.y);
+  const step = Math.min(speed * dt, distance);
+  moveUnitBy(unit, (dx / distance) * step, (dy / distance) * step);
 }
 
 // Goes to this unit's assigned spot on the ring around its target.
@@ -230,16 +319,22 @@ function waitInQueue(unit, target, ringDistance, dt) {
 }
 
 
-// ===== ATTACKING =====
+// ===== DAMAGE =====
+
+// Applies damage after armor (10 armor = 10% less damage) and makes the target flash.
+// Clamped so armor above 100 can't heal.
+function dealDamage(target, amount) {
+  const damageMultiplier = Math.max(0, 1 - target.type.armor / 100);
+  target.hp -= amount * damageMultiplier;
+  target.flashTimer = BEHAVIOR.FLASH_TIME;   // drawn in MainMap.js
+}
+
 function attack(unit, target) {
   if (unit.attackTimer > 0) return;   // still on cooldown
 
-  // Armor: 10 armor = 10% less damage. Clamped so armor above 100 can't heal.
-  const damageMultiplier = Math.max(0, 1 - target.type.armor / 100);
-  target.hp -= unit.type.damage * damageMultiplier;
+  dealDamage(target, unit.type.damage);
   playSound("attack");
 
-  target.flashTimer = BEHAVIOR.FLASH_TIME;   // makes the target flash (drawn in MainMap.js)
   unit.attackTimer = unit.type.attackTime;   // start the cooldown
 }
 
@@ -297,7 +392,7 @@ function findEnemyInReach(unit) {
 
 // ===== SURROUND: HANDING OUT SPOTS =====
 // Every few frames: group units by their target, then give each attacker a spot
-// on the ring around that target.
+// on the ring around that target. Buildings never take spots (they don't walk).
 
 function assignSlots() {
   // Reset the "full" and "threat" info on everyone, it gets set again below
@@ -310,6 +405,7 @@ function assignSlots() {
   const groups = new Map();
   for (const unit of units) {
     if (unit.hp <= 0) continue;
+    if (unit.type.static) continue;   // buildings don't walk, so they don't need a spot
 
     const target = unit.target;
     if (!target || target.hp <= 0) {
@@ -481,10 +577,18 @@ function separateUnits() {
   }
 }
 
-// If two units overlap, move each one half of the overlap away from the other.
-// Units are SQUARES, so we check overlap on each axis separately, then push along
-// whichever axis has the smaller overlap (the shortest way out).
+// If two units overlap, push them apart. Units are SQUARES, so we check overlap on each
+// axis separately, then push along whichever axis has the smaller overlap.
+// Buildings never move: if one of the pair is a building, the other one takes the whole push.
 function pushApart(a, b) {
+  const aFixed = a.type.static === true;
+  const bFixed = b.type.static === true;
+  if (aFixed && bFixed) return;   // two buildings can't push each other
+
+  // How much of the push each one takes
+  const aShare = aFixed ? 0 : (bFixed ? 1 : 0.5);
+  const bShare = bFixed ? 0 : (aFixed ? 1 : 0.5);
+
   const minDistance = (a.type.size + b.type.size) / 2;   // center-to-center gap needed on one axis
 
   const dx = b.x - a.x;
@@ -498,15 +602,15 @@ function pushApart(a, b) {
   if (overlapX < overlapY) {
     // Push sideways. On the exact same x, pick a random direction so they separate.
     const dir = Math.abs(dx) < 0.0001 ? (Math.random() < 0.5 ? -1 : 1) : Math.sign(dx);
-    const push = (overlapX * BEHAVIOR.SEPARATION) / 2;      // each unit moves half
-    a.x -= dir * push;
-    b.x += dir * push;
+    const push = overlapX * BEHAVIOR.SEPARATION;
+    a.x -= dir * push * aShare;
+    b.x += dir * push * bShare;
   } else {
     // Push up/down
     const dir = Math.abs(dy) < 0.0001 ? (Math.random() < 0.5 ? -1 : 1) : Math.sign(dy);
-    const push = (overlapY * BEHAVIOR.SEPARATION) / 2;
-    a.y -= dir * push;
-    b.y += dir * push;
+    const push = overlapY * BEHAVIOR.SEPARATION;
+    a.y -= dir * push * aShare;
+    b.y += dir * push * bShare;
   }
 }
 
@@ -514,10 +618,15 @@ function pushApart(a, b) {
 // ===== CLEANING UP THE DEAD =====
 // Edits the list in place. Don't swap it for a new array,
 // because other files are holding onto this exact one.
+// Also tells a dead unit's building "one of yours died", which frees up a slot under its cap.
 function removeDeadUnits() {
   let writeIndex = 0;
   for (const unit of units) {
-    if (unit.hp > 0) units[writeIndex++] = unit;
+    if (unit.hp > 0) {
+      units[writeIndex++] = unit;
+    } else if (unit.owner) {
+      unit.owner.spawnedAlive--;
+    }
   }
   units.length = writeIndex;
 }

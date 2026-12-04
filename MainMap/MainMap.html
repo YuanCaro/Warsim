@@ -149,6 +149,31 @@
     }
 
     #menu .tabs .countRow { margin: 0 0 0 auto; display: flex; align-items: center; gap: 6px; }
+
+    
+  /* ===== MAP TAB: decoration toggle, export/import/reset buttons ===== */
+  #menu .mapTools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+  #menu .toolMessage { font-size: 13px; color: #8a9a8c; }
+
+    /* Options (spawn amount, tier, cap) sit at the right end of the tab row */
+    #menu .tabs .optionRow {
+      margin: 0 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 14px;
+    }
+    #menu select {
+      padding: 6px;
+      background: #2f3a34;
+      color: #e8ecd9;
+      border: 2px solid transparent;
+      font-family: inherit;
+      font-size: 14px;
+    }
+    #menu select:focus { border-color: #e8ecd9; outline: none; }
+
+   #topBar button.active { border-color: #e8ecd9; }
   </style>
 </head>
 
